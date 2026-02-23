@@ -91,8 +91,15 @@ game (
 `
     }
 
-    fs.writeFileSync('libretro-database/dat/PuzzleScript.dat', datOuput)
+    datOuput += `
+game (
+    name "Simple Block Pushing Game"
+    developer "David Skinner"
+    rom ( name "Simple Block Pushing Game.pz" size 871 crc eb5326b4 md5 7ef259d791efa2e64361a5b5a1e31cd1 sha1 79e3946b5b897400dc4b1fa988fb40dc9d3e6990 )
+)
+`
 
+    fs.writeFileSync('libretro-database/dat/PuzzleScript.dat', datOuput)
 }
 
 go()
