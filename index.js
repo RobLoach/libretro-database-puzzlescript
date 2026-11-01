@@ -1,105 +1,135 @@
-const datfile = require('robloach-datfile')
+const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
-const gamesDir = 'puzzlescript/packages/puzzlescript/games'
-const md5 = require('md5')
-const crc32 = require('crc32')
-const readline = require('readline')
-const sha1 = require('sha1')
+const zlib = require('zlib')
 const pkg = require('./package.json')
+const extraGames = require('./extra-games.json')
 
-async function readMetaData(file) {
-    const fileStream = fs.createReadStream(file);
-  
-    const rl = readline.createInterface({
-      input: fileStream,
-      crlfDelay: Infinity
-    });
+const gamesDir = 'puzzlescript/packages/puzzlescript/games'
+const outputFile = 'libretro-database/dat/PuzzleScript.dat'
+const extension = 'pz'
+const metaDataKeywords = /^(title|author|homepage)\s+(.+)$/i
+const preludeEnd = /^(=+|objects)$/i
 
+function hash(algorithm, contents) {
+    return crypto.createHash(algorithm).update(contents).digest('hex').toUpperCase()
+}
+
+function quote(value) {
+    return `"${String(value).replaceAll('"', '\'')}"`
+}
+
+// Reads the title, author and homepage from the prelude, which ends at the first section.
+function readMetaData(contents) {
     const out = {}
-
-    for await (const line of rl) {
-      const split = line.split(' ', 2)
-      const keywords = ['title', 'author', 'homepage']
-      if (keywords.length > 1 && keywords.includes(split[0])) {
-        const keyword = split[0]
-        out[keyword] = line.substring(keyword.length + 1)
-            .replaceAll('"', '\'')
-            .trim()
-      }
+    for (const line of contents.toString().split(/\r?\n/)) {
+        const trimmed = line.trim()
+        if (preludeEnd.test(trimmed)) {
+            break
+        }
+        const match = trimmed.match(metaDataKeywords)
+        if (match) {
+            out[match[1].toLowerCase()] = match[2].trim()
+        }
     }
     return out
 }
 
-async function go() {
-    const games = fs.readdirSync(gamesDir).filter(function (file) {
-        return fs.statSync(path.join(gamesDir, file)).isDirectory();
-    });
-
-    let dat = []
-    let datOuput = `clrmamepro (
-    name "PuzzleScript"
-    description "PuzzleScript"
-    version "${pkg.version}"
-    homepage "${pkg.homepage}"
-)
-`
-    
-    for (let game of games) {
-        const gamePath = path.join(gamesDir, game)
-        const scriptFiles = fs.readdirSync(gamePath).filter(function(file) {
-            return path.extname(file) != '.md' && file.includes('readme') == false
-        })
-        const scriptFile = path.join(gamePath, scriptFiles[0])
-        const fileStat = fs.statSync(scriptFile)
-        if (fileStat.isDirectory()) {
-            continue;
+// Returns the homepage as an https:// URL, or null if it isn't a valid web address.
+function normalizeHomepage(homepage) {
+    const href = 'https://' + homepage.replace(/^https?:\/\//i, '')
+    try {
+        const url = new URL(href)
+        if (url.username || url.password || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(url.hostname)) {
+            return null
         }
-        const fileContents = fs.readFileSync(scriptFile)
-        let gameInfo = {
-            title: game,
-            slug: game,
-            md5: md5(fileContents),
-            size: fileStat.size,
-            crc32: crc32(fileContents),
-            sha1: sha1(fileContents)
-        }
-
-        let metaData = await readMetaData(scriptFile)
-
-        gameInfo = {...gameInfo,  ...metaData}
-        datParams = ''
-        
-        if (gameInfo.description) {
-            datParams += `\n    description "${gameInfo.description}"`
-        }
-        if (gameInfo.author) {
-            datParams += `\n    developer "${gameInfo.author}"`
-        }
-        if (gameInfo.homepage) {
-            datParams += `\n    homepage "${gameInfo.homepage}"`
-        }
-        if (gameInfo.slug) {
-            datParams += `\n    id "${gameInfo.slug}"`
-        }
-
-        datOuput += `
-game (
-    name "${gameInfo.title}"${datParams}
-    rom ( name "${gameInfo.slug}.pz" size ${gameInfo.size} crc ${gameInfo.crc32.toUpperCase()} md5 ${gameInfo.md5.toUpperCase()} sha1 ${gameInfo.sha1.toUpperCase()} )
-)
-`
+    } catch {
+        return null
     }
-
-    datOuput += `
-game (
-    name "Simple Block Pushing Game"
-    developer "David Skinner"
-    rom ( name "Simple Block Pushing Game.pz" size 871 crc eb5326b4 md5 7ef259d791efa2e64361a5b5a1e31cd1 sha1 79e3946b5b897400dc4b1fa988fb40dc9d3e6990 )
-)
-`
-
-    fs.writeFileSync('libretro-database/dat/PuzzleScript.dat', datOuput)
+    return href
 }
 
-go()
+// Prefers script.txt, otherwise uses the only file that isn't a readme.
+function findScriptFile(gamePath) {
+    const files = fs.readdirSync(gamePath, { withFileTypes: true })
+        .filter(file => file.isFile())
+        .map(file => file.name)
+    if (files.includes('script.txt')) {
+        return 'script.txt'
+    }
+    const candidates = files.filter(file => !/^readme/i.test(file) && path.extname(file) != '.md')
+    return candidates.length == 1 ? candidates[0] : null
+}
+
+function readGame(slug) {
+    const gamePath = path.join(gamesDir, slug)
+    const scriptFile = findScriptFile(gamePath)
+    if (!scriptFile) {
+        console.warn(`Skipping ${slug}: could not determine the script file`)
+        return null
+    }
+    const contents = fs.readFileSync(path.join(gamePath, scriptFile))
+    const metaData = readMetaData(contents)
+    const homepage = metaData.homepage && normalizeHomepage(metaData.homepage)
+    if (metaData.homepage && !homepage) {
+        console.warn(`Ignoring ${slug} homepage: ${metaData.homepage}`)
+    }
+    return {
+        name: metaData.title || slug,
+        developer: metaData.author,
+        homepage,
+        id: slug,
+        rom: {
+            name: `${slug}.${extension}`,
+            size: contents.length,
+            crc: zlib.crc32(contents).toString(16).toUpperCase().padStart(8, '0'),
+            md5: hash('md5', contents),
+            sha1: hash('sha1', contents)
+        }
+    }
+}
+
+function formatGame(game) {
+    const { rom } = game
+    let params = ''
+    for (const key of ['developer', 'homepage', 'id']) {
+        if (game[key]) {
+            params += `\n    ${key} ${quote(game[key])}`
+        }
+    }
+    return `
+game (
+    name ${quote(game.name)}${params}
+    rom ( name ${quote(rom.name)} size ${rom.size} crc ${rom.crc.toUpperCase()} md5 ${rom.md5.toUpperCase()} sha1 ${rom.sha1.toUpperCase()} )
+)
+`
+}
+
+function generate() {
+    const slugs = fs.readdirSync(gamesDir, { withFileTypes: true })
+        .filter(file => file.isDirectory())
+        .map(file => file.name)
+        .sort()
+
+    const games = [...slugs.map(readGame).filter(Boolean), ...extraGames]
+
+    let datOutput = `clrmamepro (
+    name "PuzzleScript"
+    description "PuzzleScript"
+    version ${quote(pkg.version)}
+    homepage ${quote(pkg.homepage)}
+    extensions ${quote(extension)}
+)
+`
+    for (const game of games) {
+        datOutput += formatGame(game)
+    }
+    return datOutput
+}
+
+module.exports = { generate }
+
+if (require.main === module) {
+    fs.writeFileSync(outputFile, generate())
+    console.log(`Wrote ${outputFile}`)
+}
