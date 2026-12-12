@@ -3,9 +3,8 @@ const fs = require('fs')
 const path = require('path')
 const zlib = require('zlib')
 const pkg = require('./package.json')
-const extraGames = require('./extra-games.json')
 
-const gamesDir = 'puzzlescript/packages/puzzlescript/games'
+const gamesDirs = ['puzzlescript/packages/puzzlescript/games', 'extra-games']
 const outputFile = 'libretro-database/dat/PuzzleScript.dat'
 const extension = 'pz'
 const metaDataKeywords = /^(title|author|homepage)\s+(.+)$/i
@@ -61,7 +60,7 @@ function findScriptFile(gamePath) {
     return candidates.length == 1 ? candidates[0] : null
 }
 
-function readGame(slug) {
+function readGame(gamesDir, slug) {
     const gamePath = path.join(gamesDir, slug)
     const scriptFile = findScriptFile(gamePath)
     if (!scriptFile) {
@@ -94,7 +93,7 @@ function uniqueGames(games) {
     const kept = new Map()
     for (const game of games) {
         const other = kept.get(game.rom.sha1)
-        if (!other || (other.id?.startsWith('gist-') && !game.id?.startsWith('gist-'))) {
+        if (!other || (other.id.startsWith('gist-') && !game.id.startsWith('gist-'))) {
             kept.set(game.rom.sha1, game)
         }
     }
@@ -124,12 +123,12 @@ game (
 }
 
 function generate() {
-    const slugs = fs.readdirSync(gamesDir, { withFileTypes: true })
+    const games = uniqueGames(gamesDirs.flatMap(gamesDir => fs.readdirSync(gamesDir, { withFileTypes: true })
         .filter(file => file.isDirectory())
         .map(file => file.name)
         .sort()
-
-    const games = uniqueGames([...slugs.map(readGame).filter(Boolean), ...extraGames])
+        .map(slug => readGame(gamesDir, slug))
+        .filter(Boolean)))
 
     let datOutput = `clrmamepro (
     name "PuzzleScript"

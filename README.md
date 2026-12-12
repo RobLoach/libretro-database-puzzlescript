@@ -17,7 +17,7 @@ This writes `libretro-database/dat/PuzzleScript.dat`. Bump `version` in `package
 
 ## Extra games
 
-Games that aren't in the puzzlescript repository are listed in [`extra-games.json`](extra-games.json), and are appended to the end of the dat file.
+Games that aren't in the puzzlescript repository live in [`extra-games`](extra-games), one directory per game with its `script.txt`, and are appended to the end of the dat file. Simple Block Pushing Game is `src/demo/sokoban_basic.txt` from [PuzzleScript](https://github.com/increpare/PuzzleScript) (MIT).
 
 ## License
 
