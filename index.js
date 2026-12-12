@@ -89,6 +89,24 @@ function readGame(slug) {
     }
 }
 
+// Drops games whose rom is identical to another's, keeping a named slug over a gist ID.
+function uniqueGames(games) {
+    const kept = new Map()
+    for (const game of games) {
+        const other = kept.get(game.rom.sha1)
+        if (!other || (other.id?.startsWith('gist-') && !game.id?.startsWith('gist-'))) {
+            kept.set(game.rom.sha1, game)
+        }
+    }
+    return games.filter(game => {
+        const keep = kept.get(game.rom.sha1)
+        if (keep != game) {
+            console.warn(`Skipping ${game.id}: same rom as ${keep.id}`)
+        }
+        return keep == game
+    })
+}
+
 function formatGame(game) {
     const { rom } = game
     let params = ''
@@ -111,7 +129,7 @@ function generate() {
         .map(file => file.name)
         .sort()
 
-    const games = [...slugs.map(readGame).filter(Boolean), ...extraGames]
+    const games = uniqueGames([...slugs.map(readGame).filter(Boolean), ...extraGames])
 
     let datOutput = `clrmamepro (
     name "PuzzleScript"

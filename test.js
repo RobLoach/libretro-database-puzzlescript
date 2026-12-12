@@ -14,6 +14,7 @@ datfile.parse(generate()).then(function (database) {
 
     const romNames = new Set()
     const ids = new Set()
+    const sha1s = new Set()
     for (const game of games) {
         assert.ok(game.name, `Game is missing a name: ${JSON.stringify(game)}`)
         assert.strictEqual(game.entries.length, 1, `${game.name} should have one rom`)
@@ -28,6 +29,8 @@ datfile.parse(generate()).then(function (database) {
         }
         assert.ok(!romNames.has(rom.name), `Duplicate rom name: ${rom.name}`)
         romNames.add(rom.name)
+        assert.ok(!sha1s.has(rom.sha1), `Duplicate rom: ${game.name}`)
+        sha1s.add(rom.sha1)
         if (game.id) {
             assert.ok(!ids.has(game.id), `Duplicate id: ${game.id}`)
             ids.add(game.id)
